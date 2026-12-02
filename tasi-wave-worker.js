@@ -242,6 +242,10 @@ const HTML = String.raw`<!DOCTYPE html>
       <label>قاع الارتداد: آخر (أيام)<input type="number" id="stopLook" value="5"></label>
       <label>مسافة الوقف × ATR<input type="number" id="stopBuf" value="0.5" step="0.1"></label>
     </div>
+    <h3>إعادة تشغيل تاريخ سابق</h3>
+    <div class="grid">
+      <label>افحص كأننا في تاريخ (فاضي = اليوم)<input type="date" id="asOf"></label>
+    </div>
     <h3>إدارة المخاطر</h3>
     <div class="grid">
       <label>رأس المال<input type="number" id="capital" value="400000"></label>
@@ -318,6 +322,7 @@ function num(id) { return parseFloat($(id).value); }
 
 $('setBtn').onclick = function () { $('settings').classList.toggle('open'); };
 $('scanBtn').onclick = scan;
+(function () { var d = new URLSearchParams(location.search).get('date'); if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) $('asOf').value = d; })();
 Array.prototype.forEach.call(document.querySelectorAll('#filters button'), function (b) {
   b.onclick = function () {
     Array.prototype.forEach.call(document.querySelectorAll('#filters button'), function (x) { x.classList.remove('on'); });
@@ -343,8 +348,20 @@ function getParams() {
     capital: num('capital'), totalRisk: num('totalRisk'), nStocks: Math.max(1, Math.round(num('nStocks'))),
     sStopLook: num('sStopLook'), sStopBuf: num('sStopBuf'),
     topN: Math.round(num('topN')), liqLen: Math.round(num('liqLen')), minValue: num('minValueM') * 1e6,
-    minBeta: num('minBeta'), minCorr: num('minCorr'), betaLen: Math.round(num('betaLen'))
+    minBeta: num('minBeta'), minCorr: num('minCorr'), betaLen: Math.round(num('betaLen')),
+    asOf: $('asOf').value || ''
   };
+}
+
+// قص الشموع لين تاريخ معين (إغلاق ذاك اليوم بتوقيت الرياض) — لإعادة تشغيل الفحص على تاريخ سابق
+function cutBars(b, asOf) {
+  if (!b || !asOf) return b;
+  var n = 0;
+  while (n < b.t.length && dayKey(b.t[n]) <= asOf) n++;
+  if (!n) return null;
+  var o = {};
+  for (var k in b) o[k] = Array.isArray(b[k]) ? b[k].slice(0, n) : b[k];
+  return o;
 }
 
 // ───────── جلب البيانات ─────────
@@ -502,7 +519,7 @@ function scan() {
   $('progBar').style.width = '0';
 
   Promise.all([fetchTasi(), fetchSymbols(), fetchSectors()]).then(function (res) {
-    var tasiBars = res[0], symbols = res[1], sectors = res[2];
+    var tasiBars = cutBars(res[0], p.asOf), symbols = res[1], sectors = res[2];
     if (!tasiBars || tasiBars.c.length <= p.rngLen + 2) throw new Error('تعذر جلب تاريخ تاسي (افتح /tasi?debug=1 للتفاصيل)');
     var tasi = simTasi(tasiBars, p);
     tasiByDate = buildTasiIndex(tasiBars);
@@ -517,7 +534,8 @@ function scan() {
     function worker() {
       if (idx >= total) return Promise.resolve();
       var sym = symbols[idx++];
-      return fetchBars(sym, '1y').then(function (b) {
+      return fetchBars(sym, p.asOf ? '2y' : '1y').then(function (b) {
+        b = cutBars(b, p.asOf);
         var r = b ? calcStock(b, p) : null;
         if (r) {
           var code = sym.replace('.SR', '');
@@ -624,7 +642,7 @@ function renderMarket(tasi, p) {
   }
 
   $('market').innerHTML =
-    '<div class="m-head"><div><div class="m-state">' + state + '</div><div class="m-note">' + note + '</div></div>' +
+    '<div class="m-head"><div><div class="m-state">' + (p.asOf ? '📅 فحص بتاريخ ' + p.asOf + ' — ' : '') + state + '</div><div class="m-note">' + note + '</div></div>' +
     '<div class="m-date">آخر جلسة: ' + dstr(L.t) + '</div></div>' +
     '<div class="stats">' +
       '<div class="stat"><span>تاسي</span><b class="num">' + fmt(L.close, 0) + '</b></div>' +
